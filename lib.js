@@ -21,28 +21,81 @@ function otsu(gray) {
   return thr;
 }
 
-// Caixa do papel (parte clara) numa imagem cinza w*h. Devolve frações 0..1 ou null.
-// shortcut: caixa retangular, sem correção de perspectiva; upgrade = 4 cantos ajustáveis.
-function paperBox(gray, w, h) {
-  const t = otsu(gray);
-  const rows = new Array(h).fill(0), cols = new Array(w).fill(0);
-  let bright = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    if (gray[y * w + x] > t) { rows[y]++; cols[x]++; bright++; }
+// Acha os 4 cantos do papel (parte clara) numa imagem cinza w*h.
+// Devolve [[x,y]...] em frações 0..1 na ordem topo-esq, topo-dir, base-dir, base-esq, ou null.
+// shortcut: papel = maior região clara; cantos = pontos extremos (vale até ~45° de giro). Se falhar, o usuário ajusta à mão.
+function findQuad(g, w, h) {
+  const n = w * h, t = otsu(g), seen = new Uint8Array(n), stack = new Int32Array(n);
+  let best = null;
+  for (let s = 0; s < n; s++) {
+    if (g[s] <= t || seen[s]) continue;
+    let sp = 0, count = 0;
+    const e = { tl: [1e9], tr: [-1e9], br: [-1e9], bl: [1e9] };   // [valor, x, y]
+    stack[sp++] = s; seen[s] = 1;
+    while (sp) {
+      const i = stack[--sp], x = i % w, y = (i / w) | 0;
+      count++;
+      const a = x + y, d = x - y;
+      if (a < e.tl[0]) e.tl = [a, x, y];
+      if (a > e.br[0]) e.br = [a, x, y];
+      if (d > e.tr[0]) e.tr = [d, x, y];
+      if (d < e.bl[0]) e.bl = [d, x, y];
+      if (x > 0 && g[i - 1] > t && !seen[i - 1]) { seen[i - 1] = 1; stack[sp++] = i - 1; }
+      if (x < w - 1 && g[i + 1] > t && !seen[i + 1]) { seen[i + 1] = 1; stack[sp++] = i + 1; }
+      if (y > 0 && g[i - w] > t && !seen[i - w]) { seen[i - w] = 1; stack[sp++] = i - w; }
+      if (y < h - 1 && g[i + w] > t && !seen[i + w]) { seen[i + w] = 1; stack[sp++] = i + w; }
+    }
+    if (!best || count > best.count) best = { count, e };
   }
-  const first = (a, min) => a.findIndex(c => c > min);
-  const last = (a, min) => a.length - 1 - [...a].reverse().findIndex(c => c > min);
-  const y0 = first(rows, w * 0.05), y1 = last(rows, w * 0.05);
-  const x0 = first(cols, h * 0.05), x1 = last(cols, h * 0.05);
-  if (y0 < 0 || x0 < 0 || y1 <= y0 || x1 <= x0) return null;
-  // Se a parte clara é pouca coisa, não é papel: não corta.
-  if ((x1 - x0) * (y1 - y0) < w * h * 0.2 || bright < w * h * 0.1) return null;
-  const p = 0.01;
-  return {
-    x: Math.max(0, x0 / w - p), y: Math.max(0, y0 / h - p),
-    w: Math.min(1, (x1 + 1) / w + p) - Math.max(0, x0 / w - p),
-    h: Math.min(1, (y1 + 1) / h + p) - Math.max(0, y0 / h - p),
-  };
+  if (!best) return null;
+  const { e, count } = best;
+  const q = [[e.tl[1], e.tl[2]], [e.tr[1] + 1, e.tr[2]], [e.br[1] + 1, e.br[2] + 1], [e.bl[1], e.bl[2] + 1]];
+  let area = 0;
+  for (let i = 0; i < 4; i++) { const [x1, y1] = q[i], [x2, y2] = q[(i + 1) % 4]; area += x1 * y2 - x2 * y1; }
+  area = Math.abs(area) / 2;
+  if (area < n * 0.2 || count < area * 0.55) return null;     // pequeno demais ou forma que não é um papel
+  if (area > n * 0.97) return null;                           // já enche a foto: não corta
+  // Encolhe ~1,5% rumo ao centro: some a franja escura de pixel misto na borda do papel.
+  const cx = q.reduce((a, p) => a + p[0], 0) / 4, cy = q.reduce((a, p) => a + p[1], 0) / 4, k = 0.985;
+  return q.map(([x, y]) => [(cx + (x - cx) * k) / w, (cy + (y - cy) * k) / h]);
+}
+
+// Resolve a homografia 3x3 (8 incógnitas) que leva os pontos dst[i] nos pontos src[i].
+function solveHomography(dst, src) {
+  const A = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = dst[i], [u, v] = src[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u], [0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+  }
+  for (let c = 0; c < 8; c++) {
+    let p = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = 0; r < 8; r++) {
+      if (r === c) continue;
+      const f = A[r][c] / A[c][c];
+      for (let k = c; k < 9; k++) A[r][k] -= f * A[c][k];
+    }
+  }
+  return A.map((r, i) => r[8] / r[i]);
+}
+
+// Gera a imagem dw*dh "esticando" o quadrilátero da origem (RGBA sw*sh) com interpolação bilinear.
+function warpPixels(src, sw, sh, H, dw, dh) {
+  const out = new Uint8ClampedArray(dw * dh * 4);
+  for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) {
+    const px = x + 0.5, py = y + 0.5, k = H[6] * px + H[7] * py + 1;
+    const u = Math.min(sw - 1, Math.max(0, (H[0] * px + H[1] * py + H[2]) / k - 0.5));
+    const v = Math.min(sh - 1, Math.max(0, (H[3] * px + H[4] * py + H[5]) / k - 0.5));
+    const x0 = u | 0, y0 = v | 0, x1 = Math.min(sw - 1, x0 + 1), y1 = Math.min(sh - 1, y0 + 1), fx = u - x0, fy = v - y0;
+    const o = (y * dw + x) * 4;
+    for (let c = 0; c < 4; c++) {
+      const top = src[(y0 * sw + x0) * 4 + c] * (1 - fx) + src[(y0 * sw + x1) * 4 + c] * fx;
+      const bot = src[(y1 * sw + x0) * 4 + c] * (1 - fx) + src[(y1 * sw + x1) * 4 + c] * fx;
+      out[o + c] = top * (1 - fy) + bot * fy;
+    }
+  }
+  return out;
 }
 
 // PDF mínimo: uma página por JPEG, página com a proporção da imagem (largura 595pt).
@@ -93,4 +146,4 @@ function localMax(g, w, h, r) {
   return out;
 }
 
-if (typeof module !== 'undefined') module.exports = { otsu, paperBox, buildPdf, localMax };
+if (typeof module !== 'undefined') module.exports = { otsu, findQuad, solveHomography, warpPixels, buildPdf, localMax };

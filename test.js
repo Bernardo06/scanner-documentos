@@ -1,16 +1,30 @@
 const assert = require('assert');
 const fs = require('fs');
-const { paperBox, buildPdf } = require('./lib.js');
+const { buildPdf } = require('./lib.js');
 
-// Papel branco (x 20..79, y 10..89) sobre fundo escuro, 100x100.
-const w = 100, h = 100, g = new Uint8Array(w * h).fill(30);
-for (let y = 10; y < 90; y++) for (let x = 20; x < 80; x++) g[y * w + x] = 220;
-const b = paperBox(g, w, h);
-assert(Math.abs(b.x - 0.19) < 0.02 && Math.abs(b.y - 0.09) < 0.02, 'origem do recorte');
-assert(Math.abs(b.w - 0.62) < 0.03 && Math.abs(b.h - 0.82) < 0.03, 'tamanho do recorte');
+// Papel inclinado (perspectiva) sobre fundo escuro: acha os cantos e o recorte sai sem cenário.
+const { findQuad, solveHomography, warpPixels } = require('./lib.js');
+const W = 240, Hh = 180, g = new Uint8Array(W * Hh).fill(40);
+const P = [[50, 30], [190, 45], [180, 150], [40, 135]];              // cantos verdadeiros (px)
+const side = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++)
+  if ([0, 1, 2, 3].every(i => side(P[i], P[(i + 1) % 4], [x + .5, y + .5]) >= 0)) g[y * W + x] = 210;
+const q = findQuad(g, W, Hh);
+assert(q, 'achou o papel');
+q.forEach(([x, y], i) => assert(Math.hypot(x * W - P[i][0], y * Hh - P[i][1]) < 5, 'canto ' + i));
+// warp: RGBA do mesmo cenário; cada borda da saída tem que ser 100% papel.
+const rgba = new Uint8ClampedArray(W * Hh * 4);
+for (let i = 0; i < g.length; i++) rgba.set([g[i], g[i], g[i], 255], i * 4);
+const dw = 140, dh = 100;
+const out = warpPixels(rgba, W, Hh, solveHomography([[0, 0], [dw, 0], [dw, dh], [0, dh]], q.map(([x, y]) => [x * W, y * Hh])), dw, dh);
+let edgeMin = 255;
+for (let x = 0; x < dw; x++) edgeMin = Math.min(edgeMin, out[x * 4], out[((dh - 1) * dw + x) * 4]);
+for (let y = 0; y < dh; y++) edgeMin = Math.min(edgeMin, out[y * dw * 4], out[(y * dw + dw - 1) * 4]);
+assert(edgeMin > 190, 'borda do recorte sem fundo escuro: ' + edgeMin);
 
-// Foto toda clara: fica sem corte relevante, e imagem toda escura: null.
-assert(paperBox(new Uint8Array(w * h).fill(30), w, h) === null, 'sem papel não corta');
+// Sem papel (tudo escuro) ou papel que já enche a foto: não corta.
+assert(findQuad(new Uint8Array(W * Hh).fill(30), W, Hh) === null, 'sem papel');
+assert(findQuad(new Uint8Array(W * Hh).fill(200), W, Hh) === null, 'papel enche a foto');
 
 // localMax: um pixel escuro no meio de fundo claro some; o claro se espalha.
 const lg = new Uint8Array(25).fill(200); lg[12] = 10;

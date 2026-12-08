@@ -20,6 +20,11 @@
   button { border: 0; border-radius: 12px; background: #eceef2; color: var(--ink); font: inherit; font-weight: 600; }
   button:active { opacity: .7; } button:disabled { opacity: .4; }
   svg { width: 1.3em; height: 1.3em; vertical-align: -.25em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #edit { position: fixed; inset: 0; z-index: 10; background: var(--bg); text-align: center; padding-top: env(safe-area-inset-top); overflow: hidden; }
+  #edit header { justify-content: space-between; } #edit header h1 { font-size: 17px; }
+  #eok { background: var(--brand); color: #fff; padding: 8px 16px; } #ecancel { background: transparent; color: var(--brand); padding: 8px 10px; font-weight: 500; }
+  #ecv { touch-action: none; margin-top: 12px; border-radius: 8px; max-width: 100%; }
+  #edit p { color: var(--mute); font-size: 14px; } #eauto { padding: 10px 16px; font-size: 14px; }
   [hidden] { display: none !important; }
   #empty { margin: 60px 32px; color: var(--mute); text-align: center; line-height: 1.6; }
   #docs { list-style: none; margin: 0; padding: 0 16px; display: flex; flex-direction: column; gap: 10px; }
@@ -38,7 +43,7 @@
   .page { background: var(--card); border-radius: 16px; padding: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
   .page img { width: 100%; height: 220px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 8px; display: block; }
   .page div { display: flex; gap: 6px; margin-top: 8px; }
-  .page button { flex: 1; padding: 10px 0; font-size: 14px; }
+  .page button { flex: 1; padding: 10px 0; font-size: 13px; }
   .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.92); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
          padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
   #msg { text-align: center; font-size: 13px; color: var(--mute); min-height: 16px; }
@@ -73,6 +78,12 @@
       <button id="save" disabled>Salvar e compartilhar</button>
     </div>
   </div>
+</section>
+<section id="edit" hidden>
+  <header><button id="ecancel">Cancelar</button><h1>Ajustar bordas</h1><button id="eok">Aplicar</button></header>
+  <canvas id="ecv"></canvas>
+  <p>Arraste as bolinhas até os 4 cantos do documento.</p>
+  <button id="eauto">Detectar de novo</button>
 </section>
 <input id="in-cam" type="file" accept="image/*" capture="environment" hidden>
 <script src="lib.js"></script>

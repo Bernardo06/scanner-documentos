@@ -1,5 +1,6 @@
 const MAX = 2800;          // lado maior em px; ~240 dpi numa folha A4
-const pages = [];          // {crop: canvas, out: canvas}
+const pages = [];          // {src: foto, quad: cantos, rot, crop: recortada, out: com filtro}
+// shortcut: cada página guarda a foto inteira na memória (~20 MB); em dezenas de páginas o iOS pode fechar o app.
 let mode = 'doc';
 const $ = id => document.getElementById(id);
 const say = t => { $('msg').textContent = t; };
@@ -12,18 +13,35 @@ function canvasFrom(img, scale) {
   return c;
 }
 
-function autoCrop(c) {
-  const s = 200 / Math.max(c.width, c.height);
-  const small = canvasFrom(c, s);
+const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
+
+function autoQuad(c) {
+  const small = canvasFrom(c, 240 / Math.max(c.width, c.height));
   const d = small.getContext('2d').getImageData(0, 0, small.width, small.height).data;
   const g = new Uint8Array(small.width * small.height);
   for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
-  const b = paperBox(g, small.width, small.height);
-  if (!b) return c;
-  const o = document.createElement('canvas');
-  o.width = Math.round(b.w * c.width); o.height = Math.round(b.h * c.height);
-  o.getContext('2d').drawImage(c, b.x * c.width, b.y * c.height, o.width, o.height, 0, 0, o.width, o.height);
-  return o;
+  return findQuad(g, small.width, small.height) || FULL;
+}
+
+// Recorta o documento pelos 4 cantos e "desentorta" a perspectiva: a saída é só o papel, do tamanho dele.
+function warpCrop(src, q) {
+  const P = q.map(([x, y]) => [x * src.width, y * src.height]);
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let W = (dist(P[0], P[1]) + dist(P[3], P[2])) / 2, H = (dist(P[0], P[3]) + dist(P[1], P[2])) / 2;
+  const s = Math.min(1, MAX / Math.max(W, H));
+  W = Math.max(1, Math.round(W * s)); H = Math.max(1, Math.round(H * s));
+  const sd = src.getContext('2d').getImageData(0, 0, src.width, src.height);
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const m = solveHomography([[0, 0], [W, 0], [W, H], [0, H]], P);
+  out.getContext('2d').putImageData(new ImageData(warpPixels(sd.data, src.width, src.height, m, W, H), W, H), 0, 0);
+  return out;
+}
+
+// Refaz a página a partir da foto original + cantos + giro.
+function rebuild(p) {
+  let c = JSON.stringify(p.quad) === JSON.stringify(FULL) ? p.src : warpCrop(p.src, p.quad);
+  for (let i = 0; i < p.rot; i++) c = rotate(c);
+  p.crop = c; p.out = applyMode(c);
 }
 
 // Filtro "documento": divide pelo fundo borrado (tira sombra) e clareia o papel.
@@ -114,7 +132,8 @@ function render() {
     const d = document.createElement('div'); d.className = 'page';
     const img = new Image(); img.src = p.out.toDataURL('image/jpeg', 0.5);
     const row = document.createElement('div');
-    for (const [label, fn] of [['Girar', () => { p.crop = rotate(p.crop); p.out = applyMode(p.crop); }],
+    for (const [label, fn] of [['Girar', () => { p.rot = (p.rot + 1) % 4; p.crop = rotate(p.crop); p.out = applyMode(p.crop); }],
+                               ['Ajustar', () => openEdit(p)],
                                ['Apagar', () => pages.splice(i, 1)]]) {
       const b = document.createElement('button'); b.textContent = label;
       b.onclick = () => { fn(); render(); };
@@ -137,9 +156,10 @@ $('in-cam').onchange = async e => {
     const img = new Image();
     img.src = URL.createObjectURL(f);
     await img.decode();
-    const crop = autoCrop(canvasFrom(img, Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight))));
+    const src = canvasFrom(img, Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight)));
     URL.revokeObjectURL(img.src);
-    pages.push({ crop, out: applyMode(crop) });
+    const p = { src, quad: autoQuad(src), rot: 0 };
+    rebuild(p); pages.push(p);
     say(`${pages.length} página(s)`);
   } catch (err) { say('Não consegui abrir a foto.'); }
   render();
@@ -179,6 +199,41 @@ $('save').onclick = async () => {
   show('home'); renderHome();
   await share(new File([blob], name + '.pdf', { type: 'application/pdf' }));
 };
+
+// ---------- Ajuste manual dos cantos ----------
+let ed = null;
+function drawEdit() {
+  const cv = $('ecv'), x = cv.getContext('2d');
+  x.drawImage(ed.p.src, 0, 0, cv.width, cv.height);
+  x.beginPath();
+  ed.q.forEach(([a, b], i) => x[i ? 'lineTo' : 'moveTo'](a * cv.width, b * cv.height));
+  x.closePath(); x.lineWidth = 3; x.strokeStyle = '#2563eb'; x.stroke();
+  ed.q.forEach(([a, b]) => { x.beginPath(); x.arc(a * cv.width, b * cv.height, 16, 0, 7); x.fillStyle = 'rgba(37,99,235,.35)'; x.fill(); x.stroke(); });
+}
+function openEdit(p) {
+  ed = { p, q: p.quad.map(a => [...a]), drag: -1 };
+  $('edit').hidden = false;
+  const cv = $('ecv'), s = Math.min((innerWidth - 24) / p.src.width, (innerHeight - 190) / p.src.height);
+  cv.width = Math.round(p.src.width * s); cv.height = Math.round(p.src.height * s);
+  drawEdit();
+}
+const at = e => { const r = $('ecv').getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+$('ecv').onpointerdown = e => {
+  const [px, py] = at(e), r = $('ecv').getBoundingClientRect();
+  const d = ed.q.map(([a, b]) => Math.hypot((a - px) * r.width, (b - py) * r.height));
+  const m = Math.min(...d);
+  if (m < 48) { ed.drag = d.indexOf(m); $('ecv').setPointerCapture(e.pointerId); }
+};
+$('ecv').onpointermove = e => {
+  if (ed.drag < 0) return;
+  const [px, py] = at(e);
+  ed.q[ed.drag] = [Math.min(1, Math.max(0, px)), Math.min(1, Math.max(0, py))];
+  drawEdit();
+};
+$('ecv').onpointerup = () => { if (ed) ed.drag = -1; };
+$('ecancel').onclick = () => { $('edit').hidden = true; ed = null; };
+$('eauto').onclick = () => { ed.q = autoQuad(ed.p.src); drawEdit(); };
+$('eok').onclick = () => { ed.p.quad = ed.q; rebuild(ed.p); $('edit').hidden = true; ed = null; render(); };
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 show('home'); renderHome(); render();
