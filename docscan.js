@@ -63,6 +63,20 @@ function paperFill(q, mask, W, H) {
   return inside ? paper / inside : 0;
 }
 
+// Quantos pixels da máscara caem dentro do quadrilátero (ordenado no sentido horário da tela).
+function maskInside(q, mask, W, H) {
+  const x0 = Math.max(0, Math.floor(Math.min(...q.map(p => p[0])))), x1 = Math.min(W - 1, Math.ceil(Math.max(...q.map(p => p[0]))));
+  const y0 = Math.max(0, Math.floor(Math.min(...q.map(p => p[1])))), y1 = Math.min(H - 1, Math.ceil(Math.max(...q.map(p => p[1]))));
+  let n = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    if (!mask[y * W + x]) continue;
+    let ok = true;
+    for (let i = 0; i < 4 && ok; i++) { const a = q[i], b = q[(i + 1) % 4]; ok = (b[0] - a[0]) * (y + .5 - a[1]) - (b[1] - a[1]) * (x + .5 - a[0]) >= -2; }
+    if (ok) n++;
+  }
+  return n;
+}
+
 // Contorno -> quadrilátero: polígono aproximado do casco convexo; se não der 4 vértices, o maior quadrilátero inscrito.
 function toQuad(cv, cnt) {
   const hull = new cv.Mat(), ap = new cv.Mat();
@@ -76,6 +90,182 @@ function toQuad(cv, cnt) {
     }
     return orderQuad(bestQuad(thin(matPts(hull), 48)));
   } finally { hull.delete(); ap.delete(); }
+}
+
+
+// ---- Nota de um quadrilátero: os 4 lados têm que separar "papel por dentro" de "outra coisa por fora" ----
+// lab: {L,a,b: Uint8Array W*H} suavizados (texto removido por mediana); edgesD: bordas Canny dilatadas.
+// Cada lado vale (fração do lado com borda de verdade) x (diferença de cor dentro/fora). A nota é a média geométrica dos lados,
+// então um único lado ruim (ex.: dobra do papel, veio da mesa) derruba o candidato.
+function quadScore(q, lab, edgesD, W, H) {
+  const OFF = 7, sides = [];
+  let frame = 0;
+  for (let e = 0; e < 4; e++) {
+    const [x1, y1] = q[e], [x2, y2] = q[(e + 1) % 4];
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1, dx = (x2 - x1) / len, dy = (y2 - y1) / len, nx = dy, ny = -dx;   // normal para fora
+    const n = Math.max(12, Math.min(60, Math.round(len / 6)));
+    let hit = 0, tot = 0, outOfFrame = 0;
+    const deltas = [];
+    for (let s = 1; s < n; s++) {
+      const px = x1 + dx * len * s / n, py = y1 + dy * len * s / n;
+      const ox = Math.round(px + nx * OFF), oy = Math.round(py + ny * OFF), ix = Math.round(px - nx * OFF), iy = Math.round(py - ny * OFF);
+      if (ox < 1 || oy < 1 || ox > W - 2 || oy > H - 2) { outOfFrame++; continue; }
+      if (ix < 1 || iy < 1 || ix > W - 2 || iy > H - 2) { outOfFrame++; continue; }
+      tot++;
+      const cx = Math.round(px), cy = Math.round(py);
+      if (cx >= 0 && cy >= 0 && cx < W && cy < H && edgesD[cy * W + cx]) hit++;
+      const o = oy * W + ox, i = iy * W + ix;
+      deltas.push(Math.hypot(lab.L[o] - lab.L[i], (lab.a[o] - lab.a[i]) * 1.5, (lab.b[o] - lab.b[i]) * 1.5));
+    }
+    if (outOfFrame > n * 0.6 || tot < 6) { frame++; sides.push(null); continue; }   // lado colado na moldura da foto
+    deltas.sort((a, b) => a - b);
+    const contrast = deltas[deltas.length >> 1];
+    // contraste manda; borda nítida ajuda mas não é obrigatória (papel branco em mesa clara quase não tem borda)
+    sides.push({ sup: hit / tot, contrast, s: Math.min(1, contrast / 10) * (0.35 + 0.65 * (hit / tot)) });
+  }
+  if (frame > 2) return null;
+  const real = sides.filter(Boolean);
+  const gm = Math.exp(real.reduce((a, s) => a + Math.log(Math.max(1e-3, s.s)), 0) / real.length);
+  // Documento fotografado quase nunca usa a moldura da foto como lado: cada lado colado nela custa metade da nota.
+  return { score: gm * Math.pow(0.5, frame), sides };
+}
+
+// ---- Candidatos por retas (Hough): monta quadriláteros a partir das retas quase horizontais x quase verticais ----
+function houghQuads(cv, edges, W, H, trash) {
+  const lines = new cv.Mat();
+  trash.push(lines);
+  cv.HoughLinesP(edges, lines, 1, Math.PI / 180, 35, 50, 14);
+  const cl = [];   // clusters de retas: {th (rad, 0..π), rho, w}
+  const segs = [];
+  for (let i = 0; i < lines.rows; i++) {
+    const [x1, y1, x2, y2] = [lines.data32S[i * 4], lines.data32S[i * 4 + 1], lines.data32S[i * 4 + 2], lines.data32S[i * 4 + 3]];
+    segs.push([x1, y1, x2, y2, Math.hypot(x2 - x1, y2 - y1)]);
+  }
+  segs.sort((a, b) => b[4] - a[4]);
+  for (const [x1, y1, x2, y2, len] of segs) {
+    let th = Math.atan2(y2 - y1, x2 - x1); if (th < 0) th += Math.PI; if (th >= Math.PI) th -= Math.PI;
+    const nth = th + Math.PI / 2, rho = ((x1 + x2) / 2) * Math.cos(nth) + ((y1 + y2) / 2) * Math.sin(nth);
+    const c = cl.find(c => Math.min(Math.abs(c.th - th), Math.PI - Math.abs(c.th - th)) < 0.05 && Math.abs(c.rho - rho * (Math.abs(c.th - th) > 1 ? -1 : 1)) < 9);
+    if (c) { c.th = (c.th * c.w + th * len) / (c.w + len); c.rho = (c.rho * c.w + rho * len) / (c.w + len); c.w += len; }
+    else cl.push({ th, rho, w: len });
+  }
+  const deg = r => r * 180 / Math.PI;
+  const horiz = cl.filter(c => deg(c.th) < 35 || deg(c.th) > 145).sort((a, b) => b.w - a.w).slice(0, 8);
+  const vert = cl.filter(c => deg(c.th) > 55 && deg(c.th) < 125).sort((a, b) => b.w - a.w).slice(0, 8);
+  // retas da moldura da foto (papel cortado pela foto), th/rho no mesmo formato
+  const frame = (th, rho) => ({ th, rho, w: 1 });
+  horiz.push(frame(0, 0), frame(0, 0));   // placeholder substituído abaixo
+  horiz.length -= 2; vert.length += 0;
+  const L = (c) => { const nth = c.th + Math.PI / 2; return { px: c.rho * Math.cos(nth), py: c.rho * Math.sin(nth), dx: Math.cos(c.th), dy: Math.sin(c.th) }; };
+  const mk = (x1, y1, x2, y2) => ({ px: x1, py: y1, dx: x2 - x1, dy: y2 - y1 });
+  const hl = horiz.map(L).concat([mk(0, 0, W, 0), mk(0, H - 1, W, H - 1)]);
+  const vl = vert.map(L).concat([mk(0, 0, 0, H), mk(W - 1, 0, W - 1, H)]);
+  const meet = (a, b) => {
+    const den = a.dx * b.dy - a.dy * b.dx;
+    if (Math.abs(den) < 1e-6) return null;
+    const t = ((b.px - a.px) * b.dy - (b.py - a.py) * b.dx) / den;
+    return [a.px + a.dx * t, a.py + a.dy * t];
+  };
+  const mid = (l, axis) => { const p = meet(l, axis === 'h' ? mk(W / 2, 0, W / 2, H) : mk(0, H / 2, W, H / 2)); return p ? (axis === 'h' ? p[1] : p[0]) : 0; };
+  const quads = [];
+  for (let i = 0; i < hl.length; i++) for (let j = i + 1; j < hl.length; j++) {
+    const [top, bot] = mid(hl[i], 'h') < mid(hl[j], 'h') ? [hl[i], hl[j]] : [hl[j], hl[i]];
+    if (mid(bot, 'h') - mid(top, 'h') < H * 0.12) continue;
+    for (let k = 0; k < vl.length; k++) for (let m = k + 1; m < vl.length; m++) {
+      const [left, right] = mid(vl[k], 'v') < mid(vl[m], 'v') ? [vl[k], vl[m]] : [vl[m], vl[k]];
+      if (mid(right, 'v') - mid(left, 'v') < W * 0.12) continue;
+      const q = [meet(top, left), meet(top, right), meet(bot, right), meet(bot, left)];
+      if (q.some(p => !p)) continue;
+      const lim = 0.03;
+      if (q.some(([x, y]) => x < -W * lim || y < -H * lim || x > W * (1 + lim) || y > H * (1 + lim))) continue;
+      quads.push(q.map(([x, y]) => [Math.min(W - 1, Math.max(0, x)), Math.min(H - 1, Math.max(0, y))]));
+    }
+  }
+  return quads;
+}
+
+// Ajuste fino: desloca cada lado (até 6 px, na normal) para onde a diferença dentro/fora é máxima, e refaz os cantos pelas interseções.
+function refineQuad(q, lab, W, H) {
+  const OFF = 3, shifts = [];
+  const sideInfo = [];
+  for (let e = 0; e < 4; e++) {
+    const [x1, y1] = q[e], [x2, y2] = q[(e + 1) % 4];
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1, dx = (x2 - x1) / len, dy = (y2 - y1) / len, nx = dy, ny = -dx;
+    let bestD = 0, bestV = -1;
+    for (let sh = -6; sh <= 6; sh++) {
+      let sum = 0, cnt = 0;
+      const n = Math.max(10, Math.min(50, Math.round(len / 6)));
+      for (let s = 2; s < n - 1; s++) {
+        const px = x1 + dx * len * s / n + nx * sh, py = y1 + dy * len * s / n + ny * sh;
+        const ox = Math.round(px + nx * OFF), oy = Math.round(py + ny * OFF), ix = Math.round(px - nx * OFF), iy = Math.round(py - ny * OFF);
+        if (ox < 0 || oy < 0 || ox >= W || oy >= H || ix < 0 || iy < 0 || ix >= W || iy >= H) continue;
+        const o = oy * W + ox, i = iy * W + ix;
+        sum += Math.hypot(lab.L[o] - lab.L[i], (lab.a[o] - lab.a[i]) * 1.5, (lab.b[o] - lab.b[i]) * 1.5); cnt++;
+      }
+      const v = cnt ? sum / cnt - Math.abs(sh) * 0.15 : -1;       // leve preferência por não mexer
+      if (v > bestV) { bestV = v; bestD = sh; }
+    }
+    sideInfo.push({ px: x1 + nx * bestD, py: y1 + ny * bestD, dx, dy });
+  }
+  const meet = (a, b) => {
+    const den = a.dx * b.dy - a.dy * b.dx;
+    if (Math.abs(den) < 1e-6) return null;
+    const t = ((b.px - a.px) * b.dy - (b.py - a.py) * b.dx) / den;
+    return [a.px + a.dx * t, a.py + a.dy * t];
+  };
+  // canto i = interseção do lado i-1 com o lado i
+  const out = [0, 1, 2, 3].map(i => meet(sideInfo[(i + 3) % 4], sideInfo[i]));
+  if (out.some(p => !p || p[0] < -W * .05 || p[1] < -H * .05 || p[0] > W * 1.05 || p[1] > H * 1.05)) return q;
+  const clamped = out.map(([x, y]) => [Math.min(W - 1, Math.max(0, x)), Math.min(H - 1, Math.max(0, y))]);
+  return angleOk(clamped) && polyArea(clamped) > polyArea(q) * 0.8 && polyArea(clamped) < polyArea(q) * 1.2 ? clamped : q;
+}
+
+const MIN_SCORE = 0.12;   // nota mínima (0..1) para aceitar um recorte; abaixo disso o app não corta
+
+
+// ---- GrabCut: separa "papel" de "fundo" pela distribuição de cores, não só por bordas (vale p/ papel branco em mesa clara) ----
+// Semente: o centro da foto é papel (o usuário mira no documento), a moldura é fundo. Roda em ~260 px.
+// Devolve {q: cantos em px de W x H, iou} ou null.
+function gcQuad(cv, rgb, W, H, trash) {
+  const T = m => (trash.push(m), m);
+  const s = 260 / Math.max(W, H), w = Math.round(W * s), h = Math.round(H * s);
+  const small = T(new cv.Mat());
+  cv.resize(rgb, small, new cv.Size(w, h), 0, 0, cv.INTER_AREA);
+  const mask = T(new cv.Mat(h, w, cv.CV_8UC1, new cv.Scalar(3)));    // 3 = provável papel: tudo dentro da moldura; o fundo é aprendido só da moldura (fundo de verdade)
+  const set = (x0, y0, x1, y1, v) => { for (let y = Math.floor(y0 * h); y < Math.ceil(y1 * h); y++) for (let x = Math.floor(x0 * w); x < Math.ceil(x1 * w); x++) mask.data[y * w + x] = v; };
+  set(.4, .4, .6, .6, 1);              // papel certo
+  const r = .04; set(0, 0, 1, r, 0); set(0, 1 - r, 1, 1, 0); set(0, 0, r, 1, 0); set(1 - r, 0, 1, 1, 0);   // fundo certo
+  const bg = T(new cv.Mat()), fg = T(new cv.Mat());
+  cv.grabCut(small, mask, new cv.Rect(0, 0, w, h), bg, fg, 6, cv.GC_INIT_WITH_MASK);
+  const fgm = T(new cv.Mat(h, w, cv.CV_8UC1)), op = T(new cv.Mat());
+  let cnt = 0;
+  for (let i = 0; i < w * h; i++) { const on = mask.data[i] === 1 || mask.data[i] === 3; fgm.data[i] = on ? 255 : 0; cnt += on ? 1 : 0; }
+  if (cnt < w * h * 0.04) return null;
+  const k5 = T(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(5, 5)));
+  cv.morphologyEx(fgm, op, cv.MORPH_OPEN, k5);
+  // 2ª passada: o resultado vira semente; só a faixa estreita da borda é decidida de novo pelas cores (corrige cantos "comidos").
+  const dil = T(new cv.Mat()), ero = T(new cv.Mat());
+  cv.dilate(op, dil, T(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(31, 31))));
+  cv.erode(op, ero, T(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(15, 15))));
+  const m2 = T(new cv.Mat(h, w, cv.CV_8UC1, new cv.Scalar(0)));
+  for (let i = 0; i < w * h; i++) m2.data[i] = ero.data[i] ? 1 : op.data[i] ? 3 : dil.data[i] ? 2 : 0;
+  const bg2 = T(new cv.Mat()), fg2 = T(new cv.Mat());
+  cv.grabCut(small, m2, new cv.Rect(0, 0, w, h), bg2, fg2, 4, cv.GC_INIT_WITH_MASK);
+  cnt = 0;
+  for (let i = 0; i < w * h; i++) { const on = m2.data[i] === 1 || m2.data[i] === 3; fgm.data[i] = on ? 255 : 0; cnt += on ? 1 : 0; }
+  cv.morphologyEx(fgm, op, cv.MORPH_OPEN, k5);
+  const contours = T(new cv.MatVector()), hier = T(new cv.Mat());
+  cv.findContours(op, contours, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+  let bi = -1, ba = 0;
+  for (let i = 0; i < contours.size(); i++) { const c = contours.get(i), a = cv.contourArea(c); c.delete(); if (a > ba) { ba = a; bi = i; } }
+  if (bi < 0) return null;
+  const c = contours.get(bi);
+  const q = toQuad(cv, c);
+  c.delete();
+  if (!q) return null;
+  const inside = maskInside(q, op.data, w, h), qa = polyArea(q);
+  const iou = inside / Math.max(1, cnt + qa - inside);
+  return { q: q.map(([x, y]) => [x / s, y / s]), iou, qa: qa / (w * h), mask: op.data, w, h, s, cnt };
 }
 
 // Devolve os cantos do documento em frações 0..1 (topo-esq, topo-dir, base-dir, base-esq) ou null.
@@ -108,7 +298,17 @@ function cvFindQuad(cv, rgba, W, H) {
     cv.Canny(noText, ref, Math.max(10, 0.66 * med), Math.max(40, 1.33 * med));
     cv.Canny(noText, weak, 12, 36);
     cv.bitwise_or(ref, weak, ref);
+    const thinEdges = T(ref.clone()), edgesD = T(new cv.Mat());   // thinEdges: p/ Hough; edgesD: p/ nota (tolera 2 px de erro)
+    cv.dilate(ref, edgesD, k5);
     cv.dilate(ref, ref, k3);
+
+    // Cor em Lab com o texto apagado por mediana: p/ medir se dentro e fora de cada lado do candidato são mesmo diferentes.
+    const rgb = T(new cv.Mat()), labM = T(new cv.Mat());
+    cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
+    cv.cvtColor(rgb, labM, cv.COLOR_RGB2Lab);
+    cv.medianBlur(labM, labM, 9);
+    const lab = { L: new Uint8Array(A), a: new Uint8Array(A), b: new Uint8Array(A) };
+    for (let i = 0; i < A; i++) { lab.L[i] = labM.data[i * 3]; lab.a[i] = labM.data[i * 3 + 1]; lab.b[i] = labM.data[i * 3 + 2]; }
 
     // Mapas de onde procurar contornos: bordas (Canny, 4 sensibilidades)...
     const maps = [];
@@ -140,7 +340,26 @@ function cvFindQuad(cv, rgba, W, H) {
       maps.push(o);
     }
 
+    // "Tinta": traços escuros finos (texto, linhas impressas) = o que o fechamento 15x15 apagou. O documento certo contém quase toda ela.
+    const ink = new Uint8Array(A);
+    let inkTotal = 0;
+    for (let i = 0; i < A; i++) if (noText.data[i] - gray.data[i] > 28) { ink[i] = 1; inkTotal++; }
     let best = null, fullFill = 0;
+    // Todo candidato (contorno, retas ou GrabCut) passa pela mesma nota: os 4 lados têm que separar papel de "outra coisa".
+    const cands = [];
+    const consider = (q, src_) => {
+      const qa = polyArea(q) / A;
+      if (qa < 0.12 || qa > 0.97 || !angleOk(q)) return;
+      const r = quadScore(q, lab, edgesD.data, W, H);
+      if (!r) return;
+      const inkIn = inkTotal > 200 ? maskInside(q, ink, W, H) / inkTotal : 1;   // fração da tinta da foto que cabe no recorte
+      cands.push({ q, src: src_, raw: r.score, qa, inkIn, sides: r.sides });
+      if (cvFindQuad.log) cvFindQuad.log.push({ src: src_, q: q.map(p => [Math.round(p[0]), Math.round(p[1])]), qa: +qa.toFixed(2), score: +r.score.toFixed(3), inkIn: +inkIn.toFixed(2), sides: r.sides.map(s => s && [+s.sup.toFixed(2), +s.contrast.toFixed(1)]) });
+    };
+    if (cvFindQuad.probe && cvFindQuad.log) for (const pq of cvFindQuad.probe) {      // só para teste: nota do recorte certo marcado à mão
+      const q = pq.map(([x, y]) => [x * W, y * H]);
+      consider(q, 'PROBE');
+    }
     let mi = -1;
     for (const map of maps) {
       mi++;
@@ -155,20 +374,27 @@ function cvFindQuad(cv, rgba, W, H) {
         const q = toQuad(cv, cnt);
         cnt.delete();
         if (!q) continue;
-        const qa = polyArea(q) / A, ok = angleOk(q);
-        if (qa < 0.12 || !ok) continue;
-        const fill = paperFill(q, paperish, W, H);
-        if (qa > 0.97) { fullFill = Math.max(fullFill, fill); if (cvFindQuad.log) cvFindQuad.log.push({ map: mi, full: true, fill: +fill.toFixed(2) }); continue; }   // contorno = moldura da foto
-        const sup = edgeSupport(q, ref.data, W, H);
-        if (cvFindQuad.log) cvFindQuad.log.push({ map: mi, qa: +qa.toFixed(2), sup: +sup.toFixed(2), fill: +fill.toFixed(2) });
-        if (sup < 0.4 || fill < 0.5) continue;
-        const score = sup * fill * fill * (0.5 + qa);       // borda forte E quase tudo dentro é papel (não mesa)
-        if (!best || score > best.score) best = { score, q };
+        if (polyArea(q) / A > 0.97 && angleOk(q)) { fullFill = Math.max(fullFill, paperFill(q, paperish, W, H)); continue; }   // contorno = moldura da foto
+        consider(q, 'c' + mi);
       }
     }
-    if (fullFill >= 0.9 || !best || polyArea(best.q) / A > 0.88) return null;   // sem papel claro, ou ele já enche a foto: não corta
+    for (const q of houghQuads(cv, thinEdges, W, H, trash)) consider(q, 'h');
+    // GrabCut = árbitro da REGIÃO (acerta qual objeto é o documento, mesmo com borda fraca); bordas/retas dão o contorno PRECISO.
+    // Só disputam os candidatos que cobrem ≈ a mesma região do GrabCut; entre eles ganha o de lados mais nítidos.
+    let gc = null;
+    try { gc = gcQuad(cv, rgb, W, H, trash); } catch (e) { console.error('grabCut', e); }
+    if (gc && gc.iou >= 0.8 && angleOk(gc.q)) consider(gc.q, 'GC'); else gc = null;
+    const agree = c => { const qs = c.q.map(([x, y]) => [x * gc.s, y * gc.s]), ins = maskInside(qs, gc.mask, gc.w, gc.h); return ins / Math.max(1, gc.cnt + polyArea(qs) - ins); };
+    let pool = cands;
+    if (gc) { for (const c of cands) c.iou = agree(c); pool = cands.filter(c => c.src === 'GC' || c.iou >= 0.75); }
+    for (const c of pool) {
+      c.rank = c.raw * (0.7 + 0.3 * c.qa) * (gc ? 1 : 0.6 + 0.4 * c.inkIn);   // sem GrabCut, a tinta ajuda a evitar caixas internas
+      if (!best || c.rank > best.score) best = { score: c.rank, q: c.q, raw: c.raw, gc: c.src === 'GC' };
+    }
+    if (cvFindQuad.log) cvFindQuad.log.push({ gc: gc && { iou: +gc.iou.toFixed(2), qa: +gc.qa.toFixed(2) }, pool: pool.length, of: cands.length, best: best && { src: pool.find(c => c.q === best.q).src, raw: +best.raw.toFixed(3), qa: +(polyArea(best.q) / A).toFixed(2) } });
+    if (fullFill >= 0.9 || !best || best.raw < MIN_SCORE || polyArea(best.q) / A > 0.88) return null;   // sem papel claro, ou ele já enche a foto: não corta
     // Encolhe ~3,5 px (da imagem de 500 px) em cada borda: some a franja de mesa na beirada (os cantos têm erro de poucos px).
-    const q = best.q, cx = q.reduce((a, p) => a + p[0], 0) / 4, cy = q.reduce((a, p) => a + p[1], 0) / 4;
+    const q = refineQuad(best.q, lab, W, H), cx = q.reduce((a, p) => a + p[0], 0) / 4, cy = q.reduce((a, p) => a + p[1], 0) / 4;
     const k = 1 - 3.5 / (Math.sqrt(polyArea(q)) / 2);
     return q.map(([x, y]) => [(cx + (x - cx) * k) / W, (cy + (y - cy) * k) / H]);
   } finally { trash.forEach(m => m.delete()); }

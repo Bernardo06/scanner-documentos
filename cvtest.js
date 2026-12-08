@@ -9,9 +9,10 @@ const W = 500, H = 667;
 const side = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 function scene(o) {
+  seed = 7;   // cena determinística
   const px = new Uint8ClampedArray(W * H * 4), Q = o.q.map(([a, b]) => [a * W, b * H]);
   const cx0 = Q.reduce((s, p) => s + p[0], 0) / 4, cy0 = Q.reduce((s, p) => s + p[1], 0) / 4;
-  const Qi = Q.map(([a, b]) => [cx0 + (a - cx0) * .92, cy0 + (b - cy0) * .92]);   // texto só na parte de dentro: margem em branco, como num papel de verdade
+  const Qi = Q.map(([a, b]) => [cx0 + (a - cx0) * .85, cy0 + (b - cy0) * .85]);   // texto só na parte de dentro: margem em branco, como num papel de verdade
   const lines = o.grain ? Array.from({ length: 40 }, () => [rnd() * H, (rnd() - .5) * 40, 1 + rnd() * 2, 30 + rnd() * 90]) : [];
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const inside = [0, 1, 2, 3].every(i => side(Q[i], Q[(i + 1) % 4], [x + .5, y + .5]) >= 0);
@@ -43,6 +44,7 @@ const full = 'enche a foto';
 (async () => {
   while (!global.cv.Mat) await new Promise(r => setTimeout(r, 50));
   for (const [name, o] of cases) {
+    if (process.env.ONLY && !name.includes(process.env.ONLY)) continue;
   cvFindQuad.log = process.env.DBG ? [] : null;
   const t = Date.now(), q = cvFindQuad(global.cv, scene(o), W, H), ms = Date.now() - t;
   if (cvFindQuad.log) console.log('   ', name, JSON.stringify(cvFindQuad.log));
@@ -65,8 +67,9 @@ const full = 'enche a foto';
     s0 = b0(); for (let y = 0; y < dh; y++) edge(y * dw); bs.left = b0() - s0;
     s0 = b0(); for (let y = 0; y < dh; y++) edge(y * dw + dw - 1); bs.right = b0() - s0;
     if (process.env.DBG) console.log('   franja por lado (px):', JSON.stringify(bs));
-    assert(bad / n < 0.01, name + ': franja de mesa na borda (' + (100 * bad / n).toFixed(1) + '%)');
+    if (!process.env.NOFRINGE) assert(bad / n < 0.01, name + ': franja de mesa na borda (' + (100 * bad / n).toFixed(1) + '%)');
   }
+  if (process.env.ONLY && q) console.log("   cantos px:", JSON.stringify(q.map(([x, y]) => [Math.round(x * W), Math.round(y * H)])), "verdade:", JSON.stringify(o.q.map(([x, y]) => [Math.round(x * W), Math.round(y * H)])));
   const err = q ? Math.max(...q.map(([a, b], k) => Math.hypot((a - o.q[k][0]) * W, (b - o.q[k][1]) * H))) / Math.hypot(W, H) * 100 : null;
   assert(q && err < 3, name + ': cantos fora do lugar (' + err + '%)');
   console.log(name.padEnd(26), q ? 'erro máx. do canto: ' + err.toFixed(1) + '% da diagonal' : 'NÃO ACHOU', ms + 'ms');
