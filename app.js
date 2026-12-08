@@ -16,7 +16,7 @@ function canvasFrom(img, scale) {
 const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 let CV = null;   // OpenCV pronto (ou null se não carregou: aí vale o detector simples de lib.js)
-const VERSION = 10;
+const VERSION = 11;
 const setVer = t => { $('ver').textContent = `Versão ${VERSION} · ${t}`; };
 // nunca devolver o cv dentro do .then: ele tem .then próprio e travaria a página
 const cvReady = () => loadCV().then(w => { CV = w.cv; setVer('leitor de documentos: pronto'); })

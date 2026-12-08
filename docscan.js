@@ -220,6 +220,22 @@ function refineQuad(q, lab, W, H) {
   return angleOk(clamped) && polyArea(clamped) > polyArea(q) * 0.8 && polyArea(clamped) < polyArea(q) * 1.2 ? clamped : q;
 }
 
+const inQuad = (q, x, y) => { for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false; } return true; };
+
+// Cor média (a, b, L do Lab) de 3 regiões: o papel do GrabCut, o pedaço que o candidato q acrescenta, e uma faixa do fundo logo fora de q.
+function extraColor(q, gc, lab, W, H) {
+  const acc = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];   // fg, extra, fora
+  const xs = q.map(p => p[0]), ys = q.map(p => p[1]), mw = (Math.max(...xs) - Math.min(...xs)) * 0.12, mh = (Math.max(...ys) - Math.min(...ys)) * 0.12;
+  const x0 = Math.max(0, Math.min(...xs) - mw), x1 = Math.min(W - 1, Math.max(...xs) + mw), y0 = Math.max(0, Math.min(...ys) - mh), y1 = Math.min(H - 1, Math.max(...ys) + mh);
+  for (let y = Math.floor(y0); y <= y1; y += 2) for (let x = Math.floor(x0); x <= x1; x += 2) {
+    const inM = gc.mask[Math.min(gc.h - 1, Math.floor(y * gc.s)) * gc.w + Math.min(gc.w - 1, Math.floor(x * gc.s))];
+    const k = inM ? 0 : inQuad(q, x + .5, y + .5) ? 1 : 2, i = y * W + x;
+    acc[k][0] += lab.a[i]; acc[k][1] += lab.b[i]; acc[k][3] += lab.L[i]; acc[k][2]++;
+  }
+  if (acc.some(a => a[2] < 30)) return null;
+  return acc.map(a => [a[0] / a[2], a[1] / a[2], a[3] / a[2]]);
+}
+
 const MIN_SCORE = 0.12;   // nota mínima (0..1) para aceitar um recorte; abaixo disso o app não corta
 
 
@@ -310,6 +326,25 @@ function cvFindQuad(cv, rgba, W, H) {
     const lab = { L: new Uint8Array(A), a: new Uint8Array(A), b: new Uint8Array(A) };
     for (let i = 0; i < A; i++) { lab.L[i] = labM.data[i * 3]; lab.a[i] = labM.data[i * 3 + 1]; lab.b[i] = labM.data[i * 3 + 2]; }
 
+    // Bordas de COR: papel branco-azulado sobre mesa bege tem o mesmo brilho, só a cor muda.
+    // Usa a cromaticidade r/(r+g+b) e b/(r+g+b): não muda com a luz, então sombra não vira borda.
+    const chromaEdges = T(new cv.Mat(H, W, cv.CV_8UC1, new cv.Scalar(0)));
+    const rgbM = T(new cv.Mat());
+    cv.medianBlur(rgb, rgbM, 9);
+    for (const ch of [0, 2]) {
+      const m = T(new cv.Mat(H, W, cv.CV_8UC1)), e = T(new cv.Mat());
+      for (let i = 0; i < A; i++) {
+        const r = rgbM.data[i * 3], g = rgbM.data[i * 3 + 1], b = rgbM.data[i * 3 + 2], s = r + g + b;
+        m.data[i] = s < 90 ? 128 : Math.max(0, Math.min(255, 128 + (rgbM.data[i * 3 + ch] / s - 1 / 3) * 800));   // escuro demais: cor não confiável
+      }
+      cv.Canny(m, e, 20, 50);
+      cv.bitwise_or(chromaEdges, e, chromaEdges);
+    }
+    cv.bitwise_or(thinEdges, chromaEdges, thinEdges);
+    const ceD = T(new cv.Mat());
+    cv.dilate(chromaEdges, ceD, k5);
+    cv.bitwise_or(edgesD, ceD, edgesD);
+
     // Mapas de onde procurar contornos: bordas (Canny, 4 sensibilidades)...
     const maps = [];
     for (const [img, lo, hi] of [[blur, Math.max(10, 0.66 * med), Math.max(40, 1.33 * med)], [blur, 30, 90], [noText, Math.max(10, 0.66 * med), Math.max(40, 1.33 * med)], [noText, 30, 90], [noText, 12, 36]]) {
@@ -318,6 +353,7 @@ function cvFindQuad(cv, rgba, W, H) {
       cv.morphologyEx(e, c, cv.MORPH_CLOSE, k5);
       maps.push(c);
     }
+    { const c = T(new cv.Mat()); cv.morphologyEx(chromaEdges, c, cv.MORPH_CLOSE, k5); maps.push(c); }
     // ...e regiões "com cara de papel": claras (depois de apagar o texto escuro com um fechamento) e sem cor.
     const tB = otsu(noText.data), sat = new Uint8Array(A);
     let satMax = 0;
@@ -386,7 +422,25 @@ function cvFindQuad(cv, rgba, W, H) {
     if (gc && gc.iou >= 0.8 && angleOk(gc.q)) consider(gc.q, 'GC'); else gc = null;
     const agree = c => { const qs = c.q.map(([x, y]) => [x * gc.s, y * gc.s]), ins = maskInside(qs, gc.mask, gc.w, gc.h); return ins / Math.max(1, gc.cnt + polyArea(qs) - ins); };
     let pool = cands;
-    if (gc) { for (const c of cands) c.iou = agree(c); pool = cands.filter(c => c.src === 'GC' || c.iou >= 0.75); }
+    if (gc) {
+      for (const c of cands) c.iou = agree(c);
+      // O GrabCut às vezes deixa de fora um pedaço do papel (sombra, amassado). Um candidato maior que contém a região dele
+      // também disputa, se o pedaço a mais tem a COR do papel (a/b do Lab) e não a do fundo em volta.
+      for (const c of cands) if (c.iou < 0.75 && c.src !== 'GC') {
+        const qs = c.q.map(([x, y]) => [x * gc.s, y * gc.s]);
+        if (maskInside(qs, gc.mask, gc.w, gc.h) < gc.cnt * 0.92) continue;
+        const col = extraColor(c.q, gc, lab, W, H);
+        if (!col) continue;
+        const [fg, ex, out] = col, dFg = Math.hypot(ex[0] - fg[0], ex[1] - fg[1]), dBg = Math.hypot(ex[0] - out[0], ex[1] - out[1]);
+        c.ext = { dFg: +dFg.toFixed(1), dBg: +dBg.toFixed(1) };
+        // o pedaço a mais é claro como papel (mesmo na sombra), claramente diferente do fundo e parecido com o papel na cor
+        c.extOk = ex[2] >= 0.6 * fg[2] && dBg >= 3 && dFg < 0.75 * dBg;
+      }
+      // Se algum candidato maior "recupera" papel que o GrabCut perdeu, só eles disputam (os menores cortariam a folha).
+      const ext = cands.filter(c => c.extOk);
+      pool = ext.length ? ext : cands.filter(c => c.src === 'GC' || c.iou >= 0.75);
+      if (cvFindQuad.log) cvFindQuad.log.push({ ext: cands.filter(c => c.ext).map(c => [c.src, c.q.map(p => p.map(Math.round)), c.ext, +c.raw.toFixed(3)]) });
+    }
     for (const c of pool) {
       c.rank = c.raw * (0.7 + 0.3 * c.qa) * (gc ? 1 : 0.6 + 0.4 * c.inkIn);   // sem GrabCut, a tinta ajuda a evitar caixas internas
       if (!best || c.rank > best.score) best = { score: c.rank, q: c.q, raw: c.raw, gc: c.src === 'GC' };
