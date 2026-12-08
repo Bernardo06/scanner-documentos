@@ -25,6 +25,7 @@
   #eok { background: var(--brand); color: #fff; padding: 8px 16px; } #ecancel { background: transparent; color: var(--brand); padding: 8px 10px; font-weight: 500; }
   #ecv { touch-action: none; margin-top: 12px; border-radius: 8px; max-width: 100%; }
   #edit p { color: var(--mute); font-size: 14px; } #eauto { padding: 10px 16px; font-size: 14px; }
+  #ver { text-align: center; color: var(--mute); font-size: 12px; margin: 24px 16px 0; }
   [hidden] { display: none !important; }
   #empty { margin: 60px 32px; color: var(--mute); text-align: center; line-height: 1.6; }
   #docs { list-style: none; margin: 0; padding: 0 16px; display: flex; flex-direction: column; gap: 10px; }
@@ -61,6 +62,7 @@
   <h1>Meus documentos</h1>
   <p id="empty">Nenhum documento ainda.<br>Toque em <b>Escanear</b> para digitalizar o primeiro.</p>
   <ul id="docs"></ul>
+  <p id="ver"></p>
   <div class="bar"><button id="new"><svg viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg> Escanear</button></div>
 </section>
 <section id="scan" hidden>

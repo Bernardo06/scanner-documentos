@@ -16,7 +16,11 @@ function canvasFrom(img, scale) {
 const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 let CV = null;   // OpenCV pronto (ou null se não carregou: aí vale o detector simples de lib.js)
-const cvReady = () => loadCV().then(w => { CV = w.cv; }).catch(() => {});   // nunca devolver o cv aqui: ele tem .then e travaria
+const VERSION = 9;
+const setVer = t => { $('ver').textContent = `Versão ${VERSION} · ${t}`; };
+// nunca devolver o cv dentro do .then: ele tem .then próprio e travaria a página
+const cvReady = () => loadCV().then(w => { CV = w.cv; setVer('leitor de documentos: pronto'); })
+  .catch(e => setVer('leitor simples (OpenCV não carregou: ' + (e && e.message || e) + ')'));
 
 async function autoQuad(c) {
   if (!CV) { say('Preparando o leitor de documentos (só na 1ª vez)…'); await cvReady(); }
@@ -250,4 +254,5 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js');
 }
 show('home'); renderHome(); render();
+setVer('leitor de documentos: carregando…');
 setTimeout(cvReady, 1500);   // já baixa o OpenCV em segundo plano, antes da 1ª foto
