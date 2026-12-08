@@ -72,6 +72,9 @@ const full = 'enche a foto';
   if (process.env.ONLY && q) console.log("   cantos px:", JSON.stringify(q.map(([x, y]) => [Math.round(x * W), Math.round(y * H)])), "verdade:", JSON.stringify(o.q.map(([x, y]) => [Math.round(x * W), Math.round(y * H)])));
   const err = q ? Math.max(...q.map(([a, b], k) => Math.hypot((a - o.q[k][0]) * W, (b - o.q[k][1]) * H))) / Math.hypot(W, H) * 100 : null;
   assert(q && err < 3, name + ': cantos fora do lugar (' + err + '%)');
-  console.log(name.padEnd(26), q ? 'erro máx. do canto: ' + err.toFixed(1) + '% da diagonal' : 'NÃO ACHOU', ms + 'ms');
+  const pxs = scene(o), f = fineQuad(global.cv, pxs, W, H, q.raw, 0.5);
+  const errF = Math.max(...f.map(([a, b], k) => Math.hypot((a - o.q[k][0]) * W, (b - o.q[k][1]) * H))) / Math.hypot(W, H) * 100;
+  assert(errF < 3, name + ': ajuste fino piorou (' + errF + '%)');
+  console.log(name.padEnd(26), q ? 'erro máx. do canto: ' + err.toFixed(1) + '% -> fino ' + errF.toFixed(2) + '% (' + (f === q.raw ? 'recusou' : 'aplicou') + ')' : 'NÃO ACHOU', ms + 'ms');
 }
 })();

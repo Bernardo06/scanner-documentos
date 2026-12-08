@@ -449,9 +449,88 @@ function cvFindQuad(cv, rgba, W, H) {
     if (fullFill >= 0.9 || !best || best.raw < MIN_SCORE || polyArea(best.q) / A > 0.88) return null;   // sem papel claro, ou ele já enche a foto: não corta
     // Encolhe ~3,5 px (da imagem de 500 px) em cada borda: some a franja de mesa na beirada (os cantos têm erro de poucos px).
     const q = refineQuad(best.q, lab, W, H), cx = q.reduce((a, p) => a + p[0], 0) / 4, cy = q.reduce((a, p) => a + p[1], 0) / 4;
-    const k = 1 - 3.5 / (Math.sqrt(polyArea(q)) / 2);
-    return q.map(([x, y]) => [(cx + (x - cx) * k) / W, (cy + (y - cy) * k) / H]);
+    const k = 1 - 3.5 / (Math.sqrt(polyArea(q)) / 2), res = q.map(([x, y]) => [(cx + (x - cx) * k) / W, (cy + (y - cy) * k) / H]);
+    res.raw = q.map(([x, y]) => [x / W, y / H]);   // sem o encolhimento: entrada do ajuste fino em alta resolução (fineQuad)
+    return res;
   } finally { trash.forEach(m => m.delete()); }
+}
+
+
+// ---- Ajuste fino em alta resolução: acha o fio exato de cada borda e ajusta uma reta por lado (RANSAC) ----
+// raw = cantos (frações) vindos de cvFindQuad; rgba = foto grande (~1100 px) de W x H. Devolve cantos (frações) ou o próprio raw se algo não fechar.
+function fineQuad(cv, rgba, W, H, raw, inset) {
+  const src = new cv.Mat(H, W, cv.CV_8UC4), rgb = new cv.Mat(), lab = new cv.Mat();
+  src.data.set(rgba);
+  cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
+  cv.GaussianBlur(rgb, rgb, new cv.Size(5, 5), 0);
+  cv.cvtColor(rgb, lab, cv.COLOR_RGB2Lab);
+  const D = Uint8Array.from(lab.data);
+  src.delete(); rgb.delete(); lab.delete();
+  const q = raw.map(([x, y]) => [x * W, y * H]);
+  const R = 15, K = 5, lines = [];
+  // contraste entre a média de K px por dentro e K px por fora, em (L, a, b)
+  const at = (x, y) => { const xi = Math.min(W - 1, Math.max(0, Math.round(x))), yi = Math.min(H - 1, Math.max(0, Math.round(y))), i = (yi * W + xi) * 3; return [D[i], D[i + 1], D[i + 2]]; };
+  for (let e = 0; e < 4; e++) {
+    const [x1, y1] = q[e], [x2, y2] = q[(e + 1) % 4];
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1, dx = (x2 - x1) / len, dy = (y2 - y1) / len, nx = dy, ny = -dx;
+    const N = Math.max(20, Math.min(120, Math.round(len / 8))), pts = [];
+    for (let s = 0; s < N; s++) {
+      const t = 0.07 + 0.86 * s / (N - 1), px = x1 + dx * len * t, py = y1 + dy * len * t;
+      const f = [];
+      for (let d = -R - K; d <= R + K; d++) f.push(at(px + nx * d, py + ny * d));   // f[j] <-> d = j - R - K (positivo = para fora)
+      let bd = 0, bv = -1, vals = [];
+      for (let d = -R; d <= R; d++) {
+        const j = d + R + K;
+        let o = [0, 0, 0], n = [0, 0, 0];
+        for (let k = 1; k <= K; k++) for (let c = 0; c < 3; c++) { n[c] += f[j - k][c] / K; o[c] += f[j + k - 1][c] / K; }   // n: dentro, o: fora
+        const v = Math.hypot(n[0] - o[0], (n[1] - o[1]) * 1.5, (n[2] - o[2]) * 1.5);
+        vals.push(v);
+        const score = v - 0.08 * Math.abs(d);
+        if (score > bv) { bv = score; bd = d; }
+      }
+      if (vals[bd + R] < 4) continue;                                    // sem borda clara aqui (sombra fraca, ponta de papel)
+      const j = bd + R;                                                  // sub-pixel: parábola em volta do pico
+      const a = vals[Math.max(0, j - 1)], b = vals[j], c = vals[Math.min(2 * R, j + 1)], den = a - 2 * b + c;
+      const off = j > 0 && j < 2 * R && den < 0 ? Math.max(-.5, Math.min(.5, 0.5 * (a - c) / den)) : 0;
+      pts.push([px + nx * (bd + off), py + ny * (bd + off)]);
+    }
+    // RANSAC: reta com mais pontos a ≤ 1,2 px; depois refaz por mínimos quadrados (total) nos inliers
+    let best = null;
+    if (pts.length >= 10) {
+      for (let it = 0; it < 120; it++) {
+        const a = pts[Math.floor(Math.random() * pts.length)], b = pts[Math.floor(Math.random() * pts.length)];
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (l < len * 0.25) continue;
+        const ux = (b[0] - a[0]) / l, uy = (b[1] - a[1]) / l;
+        const inl = pts.filter(p => Math.abs((p[0] - a[0]) * uy - (p[1] - a[1]) * ux) <= 1.2);
+        if (!best || inl.length > best.length) best = inl;
+      }
+    }
+    if (!best || best.length < Math.max(10, pts.length * 0.5)) { lines.push({ px: x1, py: y1, dx, dy, ok: false }); continue; }
+    const mx = best.reduce((a, p) => a + p[0], 0) / best.length, my = best.reduce((a, p) => a + p[1], 0) / best.length;
+    let sxx = 0, syy = 0, sxy = 0;
+    for (const p of best) { sxx += (p[0] - mx) ** 2; syy += (p[1] - my) ** 2; sxy += (p[0] - mx) * (p[1] - my); }
+    const th = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    let ux = Math.cos(th), uy = Math.sin(th);
+    if (ux * dx + uy * dy < 0) { ux = -ux; uy = -uy; }
+    lines.push({ px: mx, py: my, dx: ux, dy: uy, ok: true, nx: uy, ny: -ux });
+  }
+  const meet = (a, b) => {
+    const den = a.dx * b.dy - a.dy * b.dx;
+    if (Math.abs(den) < 1e-6) return null;
+    const t = ((b.px - a.px) * b.dy - (b.py - a.py) * b.dx) / den;
+    return [a.px + a.dx * t, a.py + a.dy * t];
+  };
+  // encolhe cada reta `inset` px (hi-res) para dentro: tira o fio de mesa que o antialias deixa na borda
+  for (const l of lines) if (l.ok) { l.px -= l.nx * inset; l.py -= l.ny * inset; }
+  const out = [0, 1, 2, 3].map(i => meet(lines[(i + 3) % 4], lines[i]));
+  if (out.some(p => !p)) return raw;
+  const tol = R * 1.6;   // cada canto fica perto de onde estava (senão o ajuste "fugiu")
+  if (out.some((p, i) => Math.hypot(p[0] - q[i][0], p[1] - q[i][1]) > tol + inset * 2)) return raw;
+  if (!angleOk(out) || polyArea(out) < polyArea(q) * 0.9 || polyArea(out) > polyArea(q) * 1.1) return raw;
+  const used = lines.filter(l => l.ok).length;
+  if (cvFindQuad.log) cvFindQuad.log.push({ fine: used });
+  return out.map(([x, y]) => [x / W, y / H]);
 }
 
 // Recorta pelos 4 cantos e endireita a perspectiva, em alta qualidade (interpolação cúbica).

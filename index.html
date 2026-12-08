@@ -54,14 +54,6 @@
   #actions { display: flex; gap: 12px; align-items: center; }
   #cam { width: 56px; height: 56px; border-radius: 50%; background: #e8f0fe; color: var(--brand); flex: none; }
   #save { flex: 1; height: 56px; background: var(--ok); color: #fff; font-size: 17px; }
-  #live { position: fixed; inset: 0; z-index: 20; background: #000; color: #fff; }
-  #stage { position: absolute; inset: 0; } #vid, #ovl { position: absolute; inset: 0; width: 100%; height: 100%; } #vid { object-fit: contain; }
-  #ltop { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 10px) 14px 0; }
-  #ltop button { background: rgba(0,0,0,.45); color: #fff; padding: 9px 16px; border-radius: 20px; font-size: 15px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-  #lauto:not(.on) { opacity: .6; text-decoration: line-through; }
-  #lhint { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 118px); text-align: center; font-size: 14px; text-shadow: 0 1px 4px rgba(0,0,0,.7); }
-  #lbar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; padding: 0 0 calc(env(safe-area-inset-bottom) + 24px); }
-  #shot { width: 76px; height: 76px; border-radius: 50%; background: #fff; border: 5px solid rgba(255,255,255,.5); background-clip: padding-box; }
   #new { height: 56px; font-size: 17px; background: var(--brand); color: #fff; }
 </style>
 </head>
@@ -90,16 +82,10 @@
   </div>
 </section>
 <section id="edit" hidden>
-  <header><button id="ecancel">Cancelar</button><h1>Ajustar bordas</h1><button id="eok">Aplicar</button></header>
+  <header><button id="ecancel">Cancelar</button><h1>Ajustar bordas</h1><button id="eok">Confirmar</button></header>
   <canvas id="ecv"></canvas>
-  <p>Arraste as bolinhas até os 4 cantos do documento.</p>
+  <p>Confira o contorno. Se precisar, arraste as bolinhas até os 4 cantos.</p>
   <button id="eauto">Detectar de novo</button>
-</section>
-<section id="live" hidden>
-  <div id="stage"><video id="vid" playsinline muted autoplay></video><canvas id="ovl"></canvas></div>
-  <div id="ltop"><button id="lclose">Fechar</button><button id="lauto" class="on">Auto</button></div>
-  <div id="lhint">Aponte para o documento</div>
-  <div id="lbar"><button id="shot" aria-label="Tirar foto"></button></div>
 </section>
 <input id="in-cam" type="file" accept="image/*" capture="environment" hidden>
 <script src="lib.js"></script>
