@@ -235,5 +235,9 @@ $('ecancel').onclick = () => { $('edit').hidden = true; ed = null; };
 $('eauto').onclick = () => { ed.q = autoQuad(ed.p.src); drawEdit(); };
 $('eok').onclick = () => { ed.p.quad = ed.q; rebuild(ed.p); $('edit').hidden = true; ed = null; render(); };
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  const had = !!navigator.serviceWorker.controller;           // só recarrega quando é uma atualização, não na 1ª instalação
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && $('scan').hidden && $('edit').hidden) location.reload(); });
+  navigator.serviceWorker.register('sw.js');
+}
 show('home'); renderHome(); render();
