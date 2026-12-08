@@ -12,6 +12,10 @@ assert(Math.abs(b.w - 0.62) < 0.03 && Math.abs(b.h - 0.82) < 0.03, 'tamanho do r
 // Foto toda clara: fica sem corte relevante, e imagem toda escura: null.
 assert(paperBox(new Uint8Array(w * h).fill(30), w, h) === null, 'sem papel não corta');
 
+// localMax: um pixel escuro no meio de fundo claro some; o claro se espalha.
+const lg = new Uint8Array(25).fill(200); lg[12] = 10;
+assert(require('./lib.js').localMax(lg, 5, 5, 1).every(v => v === 200), 'localMax ignora tinta');
+
 // PDF: 2 páginas com "JPEG" falso; estrutura e offsets do xref.
 const pdf = buildPdf([{ jpeg: new Uint8Array([1, 2, 3]), w: 10, h: 20 }, { jpeg: new Uint8Array([4, 5]), w: 30, h: 10 }]);
 const s = Buffer.from(pdf).toString('latin1');

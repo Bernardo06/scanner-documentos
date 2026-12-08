@@ -77,4 +77,20 @@ function buildPdf(pages) {
   return out;
 }
 
-if (typeof module !== 'undefined') module.exports = { otsu, paperBox, buildPdf };
+// Máximo numa janela (2r+1)² de uma imagem cinza w*h (usado para estimar o fundo do papel).
+function localMax(g, w, h, r) {
+  const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let m = 0;
+    for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) m = Math.max(m, g[y * w + k]);
+    tmp[y * w + x] = m;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let m = 0;
+    for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) m = Math.max(m, tmp[k * w + x]);
+    out[y * w + x] = m;
+  }
+  return out;
+}
+
+if (typeof module !== 'undefined') module.exports = { otsu, paperBox, buildPdf, localMax };
