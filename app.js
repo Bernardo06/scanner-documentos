@@ -16,11 +16,9 @@ function canvasFrom(img, scale) {
 const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 function autoQuad(c) {
-  const small = canvasFrom(c, 240 / Math.max(c.width, c.height));
+  const small = canvasFrom(c, 320 / Math.max(c.width, c.height));
   const d = small.getContext('2d').getImageData(0, 0, small.width, small.height).data;
-  const g = new Uint8Array(small.width * small.height);
-  for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
-  return findQuad(g, small.width, small.height) || FULL;
+  return findQuad(d, small.width, small.height) || FULL;
 }
 
 // Recorta o documento pelos 4 cantos e "desentorta" a perspectiva: a saída é só o papel, do tamanho dele.
