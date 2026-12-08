@@ -1,5 +1,5 @@
 // Rede primeiro (pega sempre a versão nova), cache como reserva para abrir offline. Ao mudar arquivos, aumente a versão.
-const V = 'scanner-v11';
+const V = 'scanner-v12';
 const FILES = ['./', 'index.html', 'app.js', 'lib.js', 'docscan.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(

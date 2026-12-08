@@ -16,7 +16,7 @@ function canvasFrom(img, scale) {
 const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 let CV = null;   // OpenCV pronto (ou null se não carregou: aí vale o detector simples de lib.js)
-const VERSION = 11;
+const VERSION = 12;
 const setVer = t => { $('ver').textContent = `Versão ${VERSION} · ${t}`; };
 // nunca devolver o cv dentro do .then: ele tem .then próprio e travaria a página
 const cvReady = () => loadCV().then(w => { CV = w.cv; setVer('leitor de documentos: pronto'); })
@@ -157,8 +157,91 @@ function render() {
   }));
 }
 
-$('new').onclick = () => { pages.length = 0; render(); say(''); show('scan'); $('in-cam').click(); };
-$('cam').onclick = () => $('in-cam').click();
+// ---------- Câmera ao vivo: contorna o documento na hora; bate a foto sozinha quando o contorno firma ----------
+const live = { on: false, stream: null, q: null, still: 0, busy: false };
+const QSTEADY = 0.02, STILL_N = 3;   // contorno firme = cantos mexendo < 2% da foto por 3 leituras seguidas
+const lcv = document.createElement('canvas'), lctx = lcv.getContext('2d', { willReadFrequently: true });
+
+function drawLive() {
+  const o = $('ovl'), x = o.getContext('2d'), v = $('vid');
+  o.width = o.clientWidth; o.height = o.clientHeight;
+  if (!live.q || !v.videoWidth) return;
+  const s = Math.min(o.width / v.videoWidth, o.height / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s, ox = (o.width - w) / 2, oy = (o.height - h) / 2;
+  const ok = live.still >= STILL_N - 1;
+  x.beginPath();
+  live.q.forEach(([a, b], i) => x[i ? 'lineTo' : 'moveTo'](ox + a * w, oy + b * h));
+  x.closePath();
+  x.fillStyle = ok ? 'rgba(34,197,94,.22)' : 'rgba(37,99,235,.18)'; x.fill();
+  x.lineWidth = 4; x.lineJoin = 'round'; x.strokeStyle = ok ? '#22c55e' : '#3b82f6'; x.stroke();
+}
+
+async function liveLoop() {
+  const v = $('vid');
+  while (live.on) {
+    if (CV && v.videoWidth && !live.busy) {
+      const s = 500 / Math.max(v.videoWidth, v.videoHeight);
+      lcv.width = Math.round(v.videoWidth * s); lcv.height = Math.round(v.videoHeight * s);
+      lctx.drawImage(v, 0, 0, lcv.width, lcv.height);
+      let q = null;
+      try { q = cvFindQuad(CV, lctx.getImageData(0, 0, lcv.width, lcv.height).data, lcv.width, lcv.height); } catch (e) { console.error(e); }
+      if (!live.on) break;
+      const moved = q && live.q ? Math.max(...q.map((p, i) => Math.hypot(p[0] - live.q[i][0], p[1] - live.q[i][1]))) : 1;
+      live.still = q && moved < QSTEADY ? live.still + 1 : 0;
+      live.q = q;
+      $('lhint').textContent = !q ? 'Aponte para o documento' : live.still >= STILL_N - 1 ? ($('lauto').classList.contains('on') ? 'Segure firme…' : 'Toque no botão para fotografar') : 'Enquadrando…';
+      drawLive();
+      if (q && live.still >= STILL_N && $('lauto').classList.contains('on')) { shoot(); break; }
+    }
+    await new Promise(r => setTimeout(r, 60));
+  }
+}
+
+async function openLive() {
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return $('in-cam').click();
+  try {
+    live.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+  } catch (err) { return $('in-cam').click(); }   // sem permissão/câmera: cai na câmera nativa
+  $('vid').srcObject = live.stream;
+  $('live').hidden = false;
+  Object.assign(live, { on: true, q: null, still: 0, busy: false });
+  $('lhint').textContent = 'Aponte para o documento';
+  try { await $('vid').play(); } catch (e) { /* autoplay já cuida */ }
+  if (!CV) cvReady();
+  liveLoop();
+}
+
+function closeLive() {
+  live.on = false;
+  if (live.stream) live.stream.getTracks().forEach(t => t.stop());
+  live.stream = null; $('vid').srcObject = null; $('live').hidden = true;
+}
+
+async function shoot() {
+  if (!live.on) return;
+  const v = $('vid'), q = live.q;
+  live.on = false;                       // pára a leitura ao vivo
+  $('lhint').textContent = 'Processando…';
+  const s = Math.min(1, MAX / Math.max(v.videoWidth, v.videoHeight));
+  const src = document.createElement('canvas');
+  src.width = Math.round(v.videoWidth * s); src.height = Math.round(v.videoHeight * s);
+  src.getContext('2d').drawImage(v, 0, 0, src.width, src.height);
+  closeLive();
+  show('scan'); say('Processando…');
+  try {
+    const quad = q || await autoQuad(src);   // o contorno que o usuário viu na tela é o que vale; sem contorno, lê a foto
+    const p = { src, quad, rot: 0 };
+    rebuild(p); pages.push(p);
+    say(`${pages.length} página(s)`);
+  } catch (err) { console.error(err); say('Não consegui processar a foto.'); }
+  render();
+}
+
+document.addEventListener('visibilitychange', () => { if (document.hidden && live.on) { closeLive(); if (!pages.length) show('home'); } });   // app em segundo plano: solta a câmera
+$('shot').onclick = shoot;
+$('lauto').onclick = () => $('lauto').classList.toggle('on');
+$('lclose').onclick = () => { closeLive(); if (!pages.length) show('home'); };
+$('new').onclick = () => { pages.length = 0; render(); say(''); show('scan'); openLive(); };
+$('cam').onclick = openLive;
 $('back').onclick = () => { if (!pages.length || confirm('Descartar esta digitalização?')) { show('home'); renderHome(); } };
 
 $('in-cam').onchange = async e => {
@@ -250,7 +333,7 @@ $('eok').onclick = () => { ed.p.quad = ed.q; rebuild(ed.p); $('edit').hidden = t
 
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;           // só recarrega quando é uma atualização, não na 1ª instalação
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && $('scan').hidden && $('edit').hidden) location.reload(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && $('scan').hidden && $('edit').hidden && $('live').hidden) location.reload(); });
   navigator.serviceWorker.register('sw.js');
 }
 show('home'); renderHome(); render();
