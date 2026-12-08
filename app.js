@@ -100,7 +100,7 @@ async function renderHome() {
     info.lastChild.textContent = `${new Date(d.created).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${d.pages} pág.`;
     const sh = document.createElement('button'); sh.textContent = 'Compartilhar';
     sh.onclick = () => share(new File([d.blob], d.name + '.pdf', { type: 'application/pdf' }));
-    const del = document.createElement('button'); del.textContent = '🗑'; del.className = 'del';
+    const del = document.createElement('button'); del.textContent = 'Apagar'; del.className = 'del';
     del.onclick = async () => { if (confirm('Apagar este documento?')) { await store('readwrite', s => s.delete(d.id)); renderHome(); } };
     li.append(img, info, sh, del);
     return li;
@@ -114,8 +114,8 @@ function render() {
     const d = document.createElement('div'); d.className = 'page';
     const img = new Image(); img.src = p.out.toDataURL('image/jpeg', 0.5);
     const row = document.createElement('div');
-    for (const [label, fn] of [['⟳', () => { p.crop = rotate(p.crop); p.out = applyMode(p.crop); }],
-                               ['🗑', () => pages.splice(i, 1)]]) {
+    for (const [label, fn] of [['Girar', () => { p.crop = rotate(p.crop); p.out = applyMode(p.crop); }],
+                               ['Apagar', () => pages.splice(i, 1)]]) {
       const b = document.createElement('button'); b.textContent = label;
       b.onclick = () => { fn(); render(); };
       row.append(b);

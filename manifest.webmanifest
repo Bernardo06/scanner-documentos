@@ -4,8 +4,8 @@
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#111827",
-  "theme_color": "#111827",
+  "background_color": "#f5f6f8",
+  "theme_color": "#f5f6f8",
   "lang": "pt-BR",
   "icons": [
     { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },

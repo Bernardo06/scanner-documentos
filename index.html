@@ -9,40 +9,46 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Scanner">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#111827">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f5f6f8">
 <style>
+  :root { --bg: #f5f6f8; --card: #fff; --ink: #111827; --mute: #6b7280; --line: #e5e7eb; --brand: #2563eb; --ok: #16a34a; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; background: #111827; color: #f9fafb;
-         padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 150px); }
-  h1 { font-size: 20px; margin: 16px; }
-  #empty { margin: 40px 24px; color: #9ca3af; text-align: center; line-height: 1.5; }
-  #list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 0 16px; }
-  .page { background: #1f2937; border-radius: 12px; padding: 8px; }
-  .page img { width: 100%; height: 220px; object-fit: contain; background: #fff; border-radius: 6px; display: block; }
-  .page div { display: flex; gap: 6px; margin-top: 8px; }
-  .page button { flex: 1; padding: 10px 0; font-size: 18px; }
-  button { border: 0; border-radius: 10px; background: #374151; color: #fff; font: inherit; }
-  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #0b1220; padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px);
-         border-top: 1px solid #1f2937; display: flex; flex-direction: column; gap: 10px; }
-  #modes { display: flex; gap: 6px; }
-  #modes button { flex: 1; padding: 8px 0; font-size: 14px; }
-  #modes button.on { background: #2563eb; }
-  #actions { display: flex; gap: 10px; align-items: center; }
-  #cam { width: 72px; height: 72px; border-radius: 50%; background: #2563eb; font-size: 32px; flex: none; }
-  #save { flex: 1; height: 52px; font-weight: 600; background: #16a34a; }
-  header { display: flex; align-items: center; gap: 8px; padding: 8px 16px 0; }
-  header h1 { margin: 0; font-size: 18px; } #back { padding: 8px 12px; }
-  #docs { list-style: none; margin: 0; padding: 0 16px; display: flex; flex-direction: column; gap: 10px; }
-  #docs li { display: flex; align-items: center; gap: 12px; background: #1f2937; border-radius: 12px; padding: 10px; }
-  #docs img { width: 56px; height: 72px; object-fit: cover; background: #fff; border-radius: 6px; flex: none; }
-  #docs div { flex: 1; min-width: 0; } #docs b, #docs small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #docs small { color: #9ca3af; margin-top: 4px; } #docs li button { padding: 10px 12px; font-size: 14px; background: #16a34a; }
-  #docs li .del { background: #374151; padding: 10px; }
-  #new { height: 60px; font-size: 18px; font-weight: 600; background: #2563eb; }
+  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; background: var(--bg); color: var(--ink);
+         padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 170px); }
+  h1 { font-size: 28px; font-weight: 700; margin: 20px 20px 12px; letter-spacing: -.5px; }
+  button { border: 0; border-radius: 12px; background: #eceef2; color: var(--ink); font: inherit; font-weight: 600; }
+  button:active { opacity: .7; } button:disabled { opacity: .4; }
+  svg { width: 1.3em; height: 1.3em; vertical-align: -.25em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   [hidden] { display: none !important; }
-  button:disabled { opacity: .35; }
-  #msg { text-align: center; font-size: 13px; color: #9ca3af; min-height: 16px; }
+  #empty { margin: 60px 32px; color: var(--mute); text-align: center; line-height: 1.6; }
+  #docs { list-style: none; margin: 0; padding: 0 16px; display: flex; flex-direction: column; gap: 10px; }
+  #docs li { display: grid; grid-template-columns: 52px 1fr auto auto; grid-template-areas: 'img info info info' 'img . sh del'; align-items: center; gap: 4px 12px; background: var(--card); border-radius: 16px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  #docs img { grid-area: img; align-self: start; width: 52px; height: 68px; object-fit: cover; background: #fff; border: 1px solid var(--line); border-radius: 8px; flex: none; }
+  #docs div { grid-area: info; min-width: 0; }
+  #docs li button:not(.del) { grid-area: sh; } #docs .del { grid-area: del; }
+  #docs b, #docs small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #docs small { color: var(--mute); font-size: 13px; margin-top: 4px; }
+  #docs li button { padding: 10px 14px; font-size: 14px; background: #e8f0fe; color: var(--brand); }
+  #docs li .del { background: transparent; color: var(--mute); padding: 10px 6px; font-weight: 500; }
+  header { display: flex; align-items: center; gap: 4px; padding: 12px 8px 0; }
+  header h1 { margin: 0 0 0 4px; font-size: 20px; }
+  #back { background: transparent; color: var(--brand); padding: 8px 10px; font-size: 17px; font-weight: 500; }
+  #list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 16px; }
+  .page { background: var(--card); border-radius: 16px; padding: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .page img { width: 100%; height: 220px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 8px; display: block; }
+  .page div { display: flex; gap: 6px; margin-top: 8px; }
+  .page button { flex: 1; padding: 10px 0; font-size: 14px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.92); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+         padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+  #msg { text-align: center; font-size: 13px; color: var(--mute); min-height: 16px; }
+  #modes { display: flex; gap: 4px; background: #eceef2; padding: 3px; border-radius: 12px; }
+  #modes button { flex: 1; padding: 8px 0; font-size: 14px; background: transparent; color: var(--mute); border-radius: 9px; }
+  #modes button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  #actions { display: flex; gap: 12px; align-items: center; }
+  #cam { width: 56px; height: 56px; border-radius: 50%; background: #e8f0fe; color: var(--brand); flex: none; }
+  #save { flex: 1; height: 56px; background: var(--ok); color: #fff; font-size: 17px; }
+  #new { height: 56px; font-size: 17px; background: var(--brand); color: #fff; }
 </style>
 </head>
 <body>
@@ -50,7 +56,7 @@
   <h1>Meus documentos</h1>
   <p id="empty">Nenhum documento ainda.<br>Toque em <b>Escanear</b> para digitalizar o primeiro.</p>
   <ul id="docs"></ul>
-  <div class="bar"><button id="new">📷 Escanear</button></div>
+  <div class="bar"><button id="new"><svg viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg> Escanear</button></div>
 </section>
 <section id="scan" hidden>
   <header><button id="back">‹ Voltar</button><h1>Nova digitalização</h1></header>
@@ -63,7 +69,7 @@
       <button data-m="color">Cor</button>
     </div>
     <div id="actions">
-      <button id="cam" aria-label="Adicionar página">📷</button>
+      <button id="cam" aria-label="Adicionar página"><svg viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
       <button id="save" disabled>Salvar e compartilhar</button>
     </div>
   </div>

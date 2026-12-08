@@ -1,5 +1,5 @@
 // Cache-first: o app abre offline. Ao mudar qualquer arquivo, aumente a versão abaixo.
-const V = 'scanner-v2';
+const V = 'scanner-v3';
 const FILES = ['./', 'index.html', 'app.js', 'lib.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
