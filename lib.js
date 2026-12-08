@@ -255,4 +255,4 @@ function localMax(g, w, h, r) {
   return out;
 }
 
-if (typeof module !== 'undefined') module.exports = { otsu, findQuad, solveHomography, warpPixels, buildPdf, localMax };
+if (typeof module !== 'undefined') module.exports = { otsu, findQuad, solveHomography, warpPixels, buildPdf, localMax, orderQuad, bestQuad, thin, polyArea };

@@ -15,7 +15,17 @@ function canvasFrom(img, scale) {
 
 const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
-function autoQuad(c) {
+let CV = null;   // OpenCV pronto (ou null se não carregou: aí vale o detector simples de lib.js)
+const cvReady = () => loadCV().then(w => { CV = w.cv; }).catch(() => {});   // nunca devolver o cv aqui: ele tem .then e travaria
+
+async function autoQuad(c) {
+  if (!CV) { say('Preparando o leitor de documentos (só na 1ª vez)…'); await cvReady(); }
+  if (CV) {
+    try {
+      const sm = canvasFrom(c, 500 / Math.max(c.width, c.height));
+      return cvFindQuad(CV, sm.getContext('2d').getImageData(0, 0, sm.width, sm.height).data, sm.width, sm.height) || FULL;
+    } catch (err) { console.error(err); }
+  }
   const small = canvasFrom(c, 320 / Math.max(c.width, c.height));
   const d = small.getContext('2d').getImageData(0, 0, small.width, small.height).data;
   return findQuad(d, small.width, small.height) || FULL;
@@ -23,6 +33,7 @@ function autoQuad(c) {
 
 // Recorta o documento pelos 4 cantos e "desentorta" a perspectiva: a saída é só o papel, do tamanho dele.
 function warpCrop(src, q) {
+  if (CV) { try { return trimDark(cvWarp(CV, src, q, MAX)); } catch (err) { console.error(err); } }
   const P = q.map(([x, y]) => [x * src.width, y * src.height]);
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   let W = (dist(P[0], P[1]) + dist(P[3], P[2])) / 2, H = (dist(P[0], P[3]) + dist(P[1], P[2])) / 2;
@@ -156,9 +167,9 @@ $('in-cam').onchange = async e => {
     await img.decode();
     const src = canvasFrom(img, Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight)));
     URL.revokeObjectURL(img.src);
-    const p = { src, quad: autoQuad(src), rot: 0 };
+    const p = { src, quad: await autoQuad(src), rot: 0 };
     rebuild(p); pages.push(p);
-    say(`${pages.length} página(s)`);
+    say(JSON.stringify(p.quad) === JSON.stringify(FULL) ? 'Não achei bordas para recortar (ou o documento já ocupa a foto). Toque em Ajustar se precisar.' : `${pages.length} página(s)`);
   } catch (err) { say('Não consegui abrir a foto.'); }
   render();
 };
@@ -230,7 +241,7 @@ $('ecv').onpointermove = e => {
 };
 $('ecv').onpointerup = () => { if (ed) ed.drag = -1; };
 $('ecancel').onclick = () => { $('edit').hidden = true; ed = null; };
-$('eauto').onclick = () => { ed.q = autoQuad(ed.p.src); drawEdit(); };
+$('eauto').onclick = async () => { ed.q = await autoQuad(ed.p.src); say(''); drawEdit(); };
 $('eok').onclick = () => { ed.p.quad = ed.q; rebuild(ed.p); $('edit').hidden = true; ed = null; render(); };
 
 if ('serviceWorker' in navigator) {
@@ -239,3 +250,4 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js');
 }
 show('home'); renderHome(); render();
+setTimeout(cvReady, 1500);   // já baixa o OpenCV em segundo plano, antes da 1ª foto
