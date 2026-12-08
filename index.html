@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Scanner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Scanner">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111827">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; background: #111827; color: #f9fafb;
+         padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 150px); }
+  h1 { font-size: 20px; margin: 16px; }
+  #empty { margin: 40px 24px; color: #9ca3af; text-align: center; line-height: 1.5; }
+  #list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 0 16px; }
+  .page { background: #1f2937; border-radius: 12px; padding: 8px; }
+  .page img { width: 100%; height: 220px; object-fit: contain; background: #fff; border-radius: 6px; display: block; }
+  .page div { display: flex; gap: 6px; margin-top: 8px; }
+  .page button { flex: 1; padding: 10px 0; font-size: 18px; }
+  button { border: 0; border-radius: 10px; background: #374151; color: #fff; font: inherit; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; background: #0b1220; padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px);
+         border-top: 1px solid #1f2937; display: flex; flex-direction: column; gap: 10px; }
+  #modes { display: flex; gap: 6px; }
+  #modes button { flex: 1; padding: 8px 0; font-size: 14px; }
+  #modes button.on { background: #2563eb; }
+  #actions { display: flex; gap: 10px; align-items: center; }
+  #cam { width: 72px; height: 72px; border-radius: 50%; background: #2563eb; font-size: 32px; flex: none; }
+  #share, #dl { flex: 1; height: 52px; font-weight: 600; }
+  #share { background: #16a34a; }
+  button:disabled { opacity: .35; }
+  #msg { text-align: center; font-size: 13px; color: #9ca3af; min-height: 16px; }
+</style>
+</head>
+<body>
+<h1>Scanner</h1>
+<p id="empty">Toque no botão da câmera para fotografar um documento, nota ou cupom.<br>Você pode adicionar várias páginas no mesmo PDF.</p>
+<div id="list"></div>
+<div id="bar">
+  <div id="msg"></div>
+  <div id="modes">
+    <button data-m="doc" class="on">Documento</button>
+    <button data-m="gray">Cinza</button>
+    <button data-m="color">Cor</button>
+  </div>
+  <div id="actions">
+    <button id="dl" disabled>Baixar PDF</button>
+    <button id="cam" aria-label="Abrir câmera">📷</button>
+    <button id="share" disabled>Compartilhar</button>
+  </div>
+</div>
+<input id="in-cam" type="file" accept="image/*" capture="environment" hidden>
+<script src="lib.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
